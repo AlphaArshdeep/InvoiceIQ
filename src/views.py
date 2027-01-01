@@ -6,6 +6,7 @@ import streamlit as st
 
 from src.amounts import ZERO, gross_balance, with_gst
 from src.extraction import preview
+from src.presentation import field_list, page_intro, status_table, summary_cards, utilization
 
 
 def rupees(amount):
@@ -41,40 +42,30 @@ def original_lines(entry):
         st.caption("The review uses corrected values. See Fields for the current invoice.")
 
 
-def decision_summary(entries):
-    statuses = ("APPROVED", "MANUAL_REVIEW", "REJECTED", "DUPLICATE")
-    columns = st.columns(5)
-    for column, status in zip(columns, statuses):
-        column.metric(status.replace("_", " ").title(), sum(e.status == status for e in entries), border=True)
-    columns[-1].metric("Incomplete", sum(e.status not in statuses for e in entries), border=True)
-
-
 def dashboard(repo, ledger, entries):
-    st.subheader("Purchase commitments")
-    st.caption("Open purchase orders in INR, including GST. Only recorded approvals reduce these balances.")
+    page_intro("Purchase commitments", "Open orders in INR including GST. Only recorded approvals reduce these balances.")
     orders = [order for order in repo.orders.values() if order.status == "OPEN"]
     records = [*repo.history, *ledger]
     balances = {po.po_id: gross_balance(po, records) for po in orders}
     total = sum((po.gross_amount for po in orders), ZERO)
     used = sum((spent for spent, _ in balances.values()), ZERO)
     session_total = sum((r.gross_amount for r in ledger), ZERO)
-    metrics = st.columns(3)
-    for col, label, amount in zip(metrics, ("Authorized", "Consumed", "Available"), (total, used, total-used)):
-        col.metric(label, rupees(amount), border=True)
-    with st.container(border=True):
-        st.markdown("**Budget used per order**")
-        for order in orders:
-            spent, remaining = balances[order.po_id]
-            supplier = repo.vendors[order.vendor_id].legal_name
-            st.text(f"{order.po_id}   ·   {supplier}   ·   {rupees(spent)} of {rupees(order.gross_amount)} used")
-            st.progress(min(1.0, max(0.0, float(spent / order.gross_amount))))
-            st.caption(f"{rupees(remaining)} remaining")
-    st.subheader("Current batch")
+    with st.container(key="budget"):
+        metrics = st.columns(3)
+        for col, label, amount in zip(metrics, ("Authorized", "Consumed", "Available"), (total, used, total-used)):
+            col.metric(label, rupees(amount))
+    st.subheader("Current batch", anchor=False)
     if entries:
-        decision_summary(entries)
+        summary_cards(entries)
     else:
         st.caption("Add PDFs in Process invoices to see the batch summary.")
     st.caption(f"{len(ledger)} approvals recorded this session · {rupees(session_total)} including GST")
+    with st.container(key="utilization"):
+        st.subheader("Budget used per order", anchor=False)
+        if orders:
+            utilization(repo, orders, balances, rupees)
+        else:
+            st.caption("No open purchase orders.")
 
 
 def order_lines(lines):
@@ -86,8 +77,7 @@ def order_lines(lines):
 
 
 def procurement(repo, ledger):
-    st.subheader("Purchase orders")
-    st.caption("Read-only procurement records. Order limits and remaining balances include GST.")
+    page_intro("Procurement records", "Read-only purchase orders, item prices and supplier identities. Order limits include GST.")
     orders = []
     records = [*repo.history, *ledger]
     for po in repo.orders.values():
@@ -95,18 +85,25 @@ def procurement(repo, ledger):
         orders.append({"PO": po.po_id, "Supplier": repo.vendors[po.vendor_id].legal_name,
                        "Date": po.order_date, "Status": po.status, "Limit": rupees(po.gross_amount),
                        "Consumed": rupees(consumed), "Available": rupees(balance)})
-    st.dataframe(orders, hide_index=True, width="stretch")
-    st.subheader("Order lines")
-    order_lines([line for items in repo.lines.values() for line in items])
-    st.subheader("Suppliers")
-    st.dataframe([{"ID": v.vendor_id, "Legal name": v.legal_name, "Aliases": v.aliases,
-                   "GSTIN": v.synthetic_tax_id, "Status": v.status} for v in repo.vendors.values()],
-                 hide_index=True, width="stretch")
+    with st.container(key="orders"):
+        st.subheader("Purchase orders", anchor=False)
+        status_table(orders)
+    with st.container(key="lines"):
+        st.subheader("Order lines", anchor=False)
+        order_lines([line for items in repo.lines.values() for line in items])
+    with st.container(key="vendors"):
+        st.subheader("Suppliers", anchor=False)
+        status_table([{"ID": v.vendor_id, "Legal name": v.legal_name, "Aliases": v.aliases,
+                       "GSTIN": v.synthetic_tax_id, "Status": v.status} for v in repo.vendors.values()])
 
 
 def history(repo, ledger):
-    st.subheader("Invoice history")
-    st.caption("Approved and paid invoices, including approvals recorded in this session.")
+    page_intro("Invoice history", "Approved and paid invoices, including approvals recorded in this session.")
+    with st.container(key="history"):
+        _history_records(repo, ledger)
+
+
+def _history_records(repo, ledger):
     query = st.text_input("Search by invoice, PO or supplier", placeholder="Enter a number or supplier name").strip().casefold()
     rows = []
     for source, items in (("This session", reversed(ledger)), ("Procurement", repo.history)):
@@ -118,7 +115,7 @@ def history(repo, ledger):
                          "Invoice date": item.invoice_date, "Gross incl. GST": rupees(item.gross_amount),
                          "Status": item.status, "Source": source})
     if rows:
-        st.dataframe(rows, hide_index=True, width="stretch")
+        status_table(rows)
     else:
         st.info("No matching invoices.")
     if ledger:
@@ -132,12 +129,11 @@ def history(repo, ledger):
 def balance_view(decision):
     amounts = decision["reconciliation"]
     if amounts:
-        st.markdown("**PO balance including GST**")
-        st.caption("The projected balance assumes this invoice is approved.")
         columns = (("Order limit", "order_gross"), ("Consumed", "prior_gross"),
                    ("Available", "available_gross"), ("Billed", "invoice_gross"),
                    ("Projected", "projected_remaining_gross"))
-        st.table([{title: rupees(amounts[key]) for title, key in columns}])
+        field_list("PO balance including GST", [(title, rupees(amounts[key])) for title, key in columns])
+        st.caption("The projected balance assumes this invoice is approved.")
         if "included_tax" in amounts:
             st.caption(f"Taxable value {rupees(amounts['taxable_amount'])}  ·  "
                        f"GST already included {rupees(amounts['included_tax'])}")
@@ -149,7 +145,8 @@ def balance_view(decision):
 
 def document_view(entry):
     doc = entry.doc
-    st.caption(f"{doc.kind} · {len(doc.pages)} page(s) · {len(entry.pdf)/1024:.0f} KB")
+    pages = len(doc.pages)
+    st.caption(f"{doc.kind} · {pages} {'page' if pages == 1 else 'pages'} · {len(entry.pdf)/1024:.0f} KB")
     page = st.selectbox("Page", range(1, len(doc.pages)+1), key="page_"+doc.digest) if len(doc.pages) > 1 else 1
     try:
         st.image(preview(entry.pdf, page - 1), width="stretch")
@@ -162,6 +159,36 @@ def document_view(entry):
     st.download_button("Download PDF", entry.pdf, Path(entry.name).name, "application/pdf")
 
 
+def invoice_fields(invoice):
+    field_list("Invoice details", [
+        ("Invoice number", invoice.invoice_number), ("Purchase order", invoice.po_reference),
+        ("Invoice date", invoice.invoice_date), ("Due date", invoice.due_date),
+        ("Supplier", invoice.vendor_name), ("Supplier GSTIN", invoice.vendor_tax_id),
+        ("Buyer", invoice.buyer_name), ("Buyer GSTIN", invoice.buyer_tax_id),
+        ("Payment terms", invoice.payment_terms), ("Currency", invoice.currency),
+    ])
+    taxes = [(label, amount(value, invoice.currency)) for label, value in (
+        ("CGST", invoice.cgst), ("SGST", invoice.sgst), ("IGST", invoice.igst)) if value is not None]
+    field_list("Amounts and tax", [
+        ("Subtotal", amount(invoice.subtotal, invoice.currency)),
+        ("Discount", amount(invoice.discount_amount, invoice.currency)),
+        ("GST rate", f"{invoice.tax_rate}%" if invoice.tax_rate is not None else None),
+        ("Prices include GST", {True: "Yes", False: "No"}.get(invoice.tax_inclusive)),
+        *taxes, ("Total GST", amount(invoice.tax_amount, invoice.currency)),
+        ("Gross total", amount(invoice.gross_total, invoice.currency)),
+    ])
+    st.markdown("**Line items**")
+    if invoice.line_items:
+        table([{"Item": line.description, "Qty": str(line.quantity) if line.quantity is not None else "—",
+                "Unit price": amount(line.unit_price, invoice.currency),
+                "Amount": amount(line.amount, invoice.currency),
+                "GST rate": f"{line.tax_rate}%" if line.tax_rate is not None else "—",
+                "GST": {"NET": "Excluded", "GROSS": "Included"}.get(line.amount_basis, "Unknown")}
+               for line in invoice.line_items])
+    else:
+        st.caption("No items were extracted.")
+
+
 def invoice_tabs(entry, repo):
     invoice, doc = entry.invoice, entry.doc
     pdf, fields, reference, evidence = st.tabs(["PDF", "Fields", "Purchase order", "Evidence"])
@@ -172,11 +199,7 @@ def invoice_tabs(entry, repo):
     with fields:
         if entry.corrections:
             st.caption("These values include reviewer corrections. See Correction history for changes.")
-        values = invoice.model_dump(mode="json")
-        st.table([{"Field": k.replace("_", " ").title(), "Value": str(v) if v is not None else "—"}
-                  for k, v in values.items() if k not in ("warnings", "line_items", "evidence")])
-        st.caption("Line items · NET excludes GST and GROSS includes GST.")
-        st.dataframe(values["line_items"], hide_index=True)
+        invoice_fields(invoice)
     with evidence:
         if entry.corrections:
             st.caption("Evidence refers to the original extraction. See Correction history for reviewer changes.")

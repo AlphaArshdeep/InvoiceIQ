@@ -26,9 +26,9 @@ TITLES = {
     "DUPLICATE": "Duplicate invoice",
     "SUSPECTED_DUPLICATE": "Possible duplicate",
     "PENDING_MATCH": "Possible duplicate in this batch",
-    "PO_BALANCE_EXCEEDED": "PO balance exceeded",
-    "QUANTITY_LIMIT": "Quantity outside the order limit",
-    "PRICE_VARIANCE": "Price difference exceeds the allowance",
+    "PO_BALANCE_EXCEEDED": "Over budget",
+    "QUANTITY_LIMIT": "Quantity mismatch",
+    "PRICE_VARIANCE": "Price outside tolerance",
     "UNKNOWN_ALLOCATION": "Earlier quantities are missing",
     "BUNDLE_MAPPING_UNCERTAIN": "Bundle contents unclear",
     "ITEM_MISMATCH": "Item does not match a single order line",
@@ -79,8 +79,8 @@ def limits(decision, quantities):
     elif Decimal(totals["invoice_gross"]) <= 0:
         st.write("The invoice must have a positive total.")
     rows = [{"Order": label, "Total incl. GST": rupees(totals[key])} for label, key in (
-        ("Original order", "order_gross"), ("Already billed", "prior_gross"),
-        ("Available before invoice", "available_gross"), ("This invoice", "invoice_gross"))]
+        ("Order limit", "order_gross"), ("Prior bills", "prior_gross"),
+        ("Available", "available_gross"), ("This invoice", "invoice_gross"))]
     if "UNKNOWN_ALLOCATION" not in decision["reasons"]:
         for item in quantities:
             excess = Decimal(item["billed"]) - Decimal(item["available"])
@@ -89,7 +89,11 @@ def limits(decision, quantities):
                     f"({abs(excess)} {direction} the allowed quantity).")
             for row, key in zip(rows, ("ordered", "used", "available", "billed")):
                 row[item["item"] + " · qty"] = item[key]
-    table(rows)
+    headings = {"Order": st.column_config.TextColumn(width=98),
+                "Total incl. GST": st.column_config.TextColumn(width=119)}
+    if len(quantities) == 1:
+        headings[quantities[0]["item"] + " · qty"] = st.column_config.TextColumn("Qty", width=60)
+    st.dataframe(rows, width="stretch", hide_index=True, column_config=headings)
     if totals["prior_invoices"]:
         st.text("Earlier invoices · " + ", ".join(totals["prior_invoices"]))
 

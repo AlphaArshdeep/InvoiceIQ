@@ -5,12 +5,18 @@ maxUploadSize = 10
 [browser]
 gatherUsageStats = false
 
+[client]
+toolbarMode = "minimal"
+
 [theme]
 base = "light"
-primaryColor = "#08665F"
+primaryColor = "#3455DA"
 backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F1F6F5"
-textColor = "#192F39"
-borderColor = "#D5E3E2"
-baseRadius = "0.65rem"
+secondaryBackgroundColor = "#F2F5FC"
+textColor = "#192743"
+borderColor = "#DAE1EF"
+baseRadius = "0.75rem"
+buttonRadius = "0.55rem"
+showWidgetBorder = true
+dataframeHeaderBackgroundColor = "#F2F5FC"
 

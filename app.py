@@ -7,9 +7,11 @@ from src.batch import prepare, process, vision_key
 from src.decision import decide_batch
 from src.extraction import extract_gemini
 from src.flags import flag_summary, review_result
+from src.presentation import (invoice_identity, masthead, page_intro, session_notice, summary_cards,
+                              status_table, upload_guide, upload_specs)
 from src.repository import load_repository
 from src.review import correction_panel, reading_error_panel
-from src.views import (dashboard, decision_summary, document_view, history,
+from src.views import (dashboard, document_view, history,
                        invoice_tabs, procurement)
 
 
@@ -79,12 +81,13 @@ def extract_batch(files, model, key, verified):
     results = [e for e in entries if e.requires_verification and e.doc.digest not in verified]
     if results:
         count = len(results)
-        st.success(f"Image extraction complete for {count} {'PDF' if count == 1 else 'PDFs'}.")
-        for entry in results:
-            inv = entry.invoice
-            total = f"{inv.currency or ''} {inv.gross_total:,.2f}" if inv.gross_total is not None else "Total missing"
-            st.text(f"{entry.name}  ·  {inv.invoice_number or 'Number missing'}  ·  "
-                    f"{inv.vendor_name or 'Supplier missing'}  ·  {total}")
+        st.success(f"Image extraction complete for {count} {'PDF' if count == 1 else 'PDFs'}. Verify the readings below.")
+        with st.expander("Extracted invoice details"):
+            for entry in results:
+                inv = entry.invoice
+                total = f"{inv.currency or ''} {inv.gross_total:,.2f}" if inv.gross_total is not None else "Total missing"
+                st.text(f"{entry.name}  ·  {inv.invoice_number or 'Number missing'}  ·  "
+                        f"{inv.vendor_name or 'Supplier missing'}  ·  {total}")
 
     pending = {token: name for token, name in pending.items() if token not in cache}
     if pending:
@@ -108,7 +111,7 @@ def review_batch(entries, repo, ledger, verified):
     additions = decide_batch(entries, repo, ledger, verified)
 
     st.subheader("Batch review", anchor=False)
-    decision_summary(entries)
+    summary_cards(entries)
     rows = []
     for index, item in enumerate(entries, 1):
         inv = item.invoice
@@ -117,15 +120,20 @@ def review_batch(entries, repo, ledger, verified):
             total = f"{inv.currency or ''} {inv.gross_total:,.2f}"
         rows.append({"#": index, "Invoice": inv.invoice_number if inv else item.name,
                      "Vendor": inv.vendor_name if inv else None, "Status": item.status,
-                     "PO": item.decision["po_id"] or (inv.po_reference if inv else None), "Gross incl. GST": total,
+                     "PO": item.decision["po_id"] or (inv.po_reference if inv else None) or "—", "Gross incl. GST": total,
                      "Flags": len(item.decision["reasons"]), "Review needed": flag_summary(item.decision),
                      "Last action": item.resolutions[-1]["action"] if item.resolutions else "—",
                      "Recorded": item.recorded, "Source": item.method, "File": item.name})
-    st.dataframe(rows, hide_index=True, width="stretch", height="auto",
+    columns = ["#", "Invoice", "Vendor", "Status", "PO", "Gross incl. GST", "Flags", "Review needed", "Source"]
+    if any(item.resolutions for item in entries):
+        columns.append("Last action")
+    if any(item.recorded for item in entries):
+        columns.append("Recorded")
+    status_table(rows, column_order=columns,
                  column_config={"#": st.column_config.NumberColumn(width=42),
                                 "Flags": st.column_config.NumberColumn(width=60),
-                                "Review needed": st.column_config.TextColumn(width="medium")})
-    st.caption("Invoices use available PO balances in upload order. Only recorded approvals carry over to another batch.")
+                                "Review needed": st.column_config.TextColumn(width=260)})
+    st.caption("Balances are checked in upload order. Record approvals to keep them for the next batch in this session.")
     if additions and st.button("Record approved invoices in this session", type="primary"):
         ledger.extend(additions)
         for entry in entries:
@@ -158,24 +166,23 @@ def verification_panel(entry, verified, posted):
 def inspect_entry(entry, repo, verified, upload_id):
     if not entry.doc:
         return
-    left, right = st.columns([5, 6], gap="medium", border=True)
-    with left:
+    left, right = st.columns([5, 6], gap="medium")
+    with left.container(key="source"):
         st.subheader("Invoice source", anchor=False)
         if entry.invoice:
             invoice_tabs(entry, repo)
         else:
             document_view(entry)
-    with right:
+    with right.container(key="decision"):
         st.subheader("Review and resolve", anchor=False)
         inv = entry.invoice
         if not inv:
             if not entry.error:
                 st.info("Select **Send for image extraction** above to read this PDF.")
             return
-        st.text(f"{inv.vendor_name or 'Unknown supplier'}  /  {inv.invoice_number or 'No invoice number'}")
-        st.caption(f"Source · {entry.method}")
+        invoice_identity(entry)
         total = f"{inv.currency or ''} {inv.gross_total:,.2f}" if inv.gross_total is not None else "Missing"
-        st.metric("Gross total including GST", total, border=True)
+        st.metric("Gross total including GST", total)
         if reading_error_panel(entry, repo, upload_id):
             return
         if entry.requires_verification and not entry.reading_mismatch and entry.status not in {"DUPLICATE", "REJECTED"}:
@@ -184,39 +191,29 @@ def inspect_entry(entry, repo, verified, upload_id):
         correction_panel(entry, upload_id)
 
 
-def workspace(repo, ledger):
+def workspace(repo, ledger, key):
     verified = st.session_state.setdefault("verified_uploads", set())
     model = (setting("GEMINI_MODEL") or "gemini-3.1-flash-lite").strip()
-    key = (setting("GEMINI_API_KEY") or "").strip()
-    with st.container(border=True):
-        title, service = st.columns([3, 2], vertical_alignment="center")
-        title.subheader("Upload invoices", anchor=False)
-        service.badge("Image extraction configured" if key else "PDF text extraction only",
-                      color="green" if key else "gray")
-        st.caption("Digital, scanned or handwritten · One invoice per PDF · Up to 10 MB and 10 pages per file")
-        files = st.file_uploader("Invoice PDFs", type="pdf", accept_multiple_files=True,
-                                 max_upload_size=10, label_visibility="collapsed")
-        st.caption("Use synthetic data only. Approvals and review notes are temporary and belong to this session.")
+    page_intro("Upload invoices", "Match digital, scanned and handwritten invoices against purchase orders.")
+    with st.container(key="intake"):
+        with st.container(key="drop"):
+            files = st.file_uploader("Invoice PDFs", type="pdf", accept_multiple_files=True,
+                                     max_upload_size=10, label_visibility="collapsed")
+            if not files:
+                upload_specs()
+        if not files:
+            upload_guide()
     if not files:
         verified.clear()
         st.session_state.pop("active_invoices", None)
         st.session_state.pop("vision_request", None)
-        st.subheader("How to review a batch", anchor=False)
-        for col, title, body in zip(st.columns(3),
-                ("01   Read the PDF", "02   Check the order", "03   Record approvals"),
-                ("Supported layouts are read locally. Scans and unfamiliar layouts are sent for image extraction only when you choose.",
-                 "Compare supplier details, items and quantities. All PO budgets and price checks include GST.",
-                 "Review flagged invoices and record approvals for this session.")):
-            with col.container(border=True):
-                st.markdown(f"**{title}**")
-                st.write(body)
+        session_notice()
         return []
     entries = extract_batch(files, model, key, verified)
-    review_batch(entries, repo, ledger, verified)
-    st.divider()
+    with st.container(key="batch"):
+        review_batch(entries, repo, ledger, verified)
     if st.session_state.get("inspect_index", 0) >= len(entries):
         st.session_state["inspect_index"] = 0
-    st.subheader("Invoice review", anchor=False)
     selected = st.selectbox("Inspect invoice", range(len(entries)), key="inspect_index",
                             format_func=lambda i: f"{i+1} · {entries[i].name} · {entries[i].status.replace('_', ' ').title()}")
     inspect_entry(entries[selected], repo, verified, files[selected].file_id)
@@ -225,19 +222,20 @@ def workspace(repo, ledger):
 
 def main():
     st.set_page_config(page_title="InvoiceIQ | Accounts payable", page_icon=":material/receipt_long:", layout="wide")
-    st.title("InvoiceIQ", anchor=False)
-    st.caption("Accounts payable   /   Invoice and purchase order matching   /   INR including GST")
+    key = (setting("GEMINI_API_KEY") or "").strip()
     try:
         repo = load_repository()
     except (OSError, ValueError, KeyError, ArithmeticError):
         st.error("Check the procurement CSVs and rules. Each PO gross amount must equal its lines including GST.")
         return
     ledger = st.session_state.setdefault("ledger", [])
-    inbox, overview, records, log = st.tabs([
-        ":material/upload_file: Process invoices", ":material/space_dashboard: Dashboard",
-        ":material/inventory_2: Procurement records", ":material/history: Invoice history"])
+    with st.container(key="navigation"):
+        masthead(bool(key))
+        inbox, overview, records, log = st.tabs([
+            ":material/upload_file: Process invoices", ":material/space_dashboard: Dashboard",
+            ":material/inventory_2: Procurement records", ":material/history: Invoice history"])
     with inbox:
-        entries = workspace(repo, ledger)
+        entries = workspace(repo, ledger, key)
     with overview:
         dashboard(repo, ledger, entries)
     with records:
