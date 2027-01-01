@@ -1,0 +1,212 @@
+"""Read-only Streamlit views for the invoice workspace."""
+from decimal import Decimal
+from pathlib import Path
+
+import streamlit as st
+
+from src.amounts import ZERO, gross_balance, with_gst
+from src.extraction import preview
+
+
+def rupees(amount):
+    return f"₹{Decimal(amount):,.2f}" if amount is not None else "—"
+
+
+def table(rows):
+    st.dataframe(rows, hide_index=True, width="stretch")
+
+
+def amount(value, currency):
+    if value is None:
+        return "—"
+    if currency == "INR":
+        return rupees(value)
+    return f"{currency or 'Currency unknown'} {Decimal(value):,.2f}"
+
+
+def original_lines(entry):
+    original = entry.original or entry.invoice.model_dump(mode="json")
+    if not original["line_items"]:
+        return
+    st.markdown("**Original invoice items**")
+    st.caption("These are the values first read from the PDF. The GST column shows whether each line amount includes tax.")
+    basis = {"GROSS": "Included", "NET": "Excluded"}
+    table([{"Item": line["description"], "Qty": line["quantity"] or "—",
+            "Unit price": amount(line["unit_price"], original["currency"]),
+            "Line amount": amount(line["amount"], original["currency"]),
+            "GST": basis.get(line["amount_basis"], "Unknown")}
+           for line in original["line_items"]])
+    st.text("Original total including GST · " + amount(original["gross_total"], original["currency"]))
+    if entry.original and entry.original != entry.invoice.model_dump(mode="json"):
+        st.caption("The review uses corrected values. See Fields for the current invoice.")
+
+
+def decision_summary(entries):
+    statuses = ("APPROVED", "MANUAL_REVIEW", "REJECTED", "DUPLICATE")
+    columns = st.columns(5)
+    for column, status in zip(columns, statuses):
+        column.metric(status.replace("_", " ").title(), sum(e.status == status for e in entries), border=True)
+    columns[-1].metric("Incomplete", sum(e.status not in statuses for e in entries), border=True)
+
+
+def dashboard(repo, ledger, entries):
+    st.subheader("Purchase commitments")
+    st.caption("Open purchase orders in INR, including GST. Only recorded approvals reduce these balances.")
+    orders = [order for order in repo.orders.values() if order.status == "OPEN"]
+    records = [*repo.history, *ledger]
+    balances = {po.po_id: gross_balance(po, records) for po in orders}
+    total = sum((po.gross_amount for po in orders), ZERO)
+    used = sum((spent for spent, _ in balances.values()), ZERO)
+    session_total = sum((r.gross_amount for r in ledger), ZERO)
+    metrics = st.columns(3)
+    for col, label, amount in zip(metrics, ("Authorized", "Consumed", "Available"), (total, used, total-used)):
+        col.metric(label, rupees(amount), border=True)
+    with st.container(border=True):
+        st.markdown("**Budget used per order**")
+        for order in orders:
+            spent, remaining = balances[order.po_id]
+            supplier = repo.vendors[order.vendor_id].legal_name
+            st.text(f"{order.po_id}   ·   {supplier}   ·   {rupees(spent)} of {rupees(order.gross_amount)} used")
+            st.progress(min(1.0, max(0.0, float(spent / order.gross_amount))))
+            st.caption(f"{rupees(remaining)} remaining")
+    st.subheader("Current batch")
+    if entries:
+        decision_summary(entries)
+    else:
+        st.caption("Add PDFs in Process invoices to see the batch summary.")
+    st.caption(f"{len(ledger)} approvals recorded this session · {rupees(session_total)} including GST")
+
+
+def order_lines(lines):
+    st.dataframe([{"PO": item.po_id, "Description": item.description,
+                   "Ordered": str(item.ordered_qty), "Unit excl. GST": rupees(item.unit_price),
+                   "GST": f"{item.tax_rate}%", "Unit incl. GST": rupees(with_gst(item.unit_price, item.tax_rate)),
+                   "Line incl. GST": rupees(item.gross_amount)}
+                  for item in lines], hide_index=True, width="stretch")
+
+
+def procurement(repo, ledger):
+    st.subheader("Purchase orders")
+    st.caption("Read-only procurement records. Order limits and remaining balances include GST.")
+    orders = []
+    records = [*repo.history, *ledger]
+    for po in repo.orders.values():
+        consumed, balance = gross_balance(po, records)
+        orders.append({"PO": po.po_id, "Supplier": repo.vendors[po.vendor_id].legal_name,
+                       "Date": po.order_date, "Status": po.status, "Limit": rupees(po.gross_amount),
+                       "Consumed": rupees(consumed), "Available": rupees(balance)})
+    st.dataframe(orders, hide_index=True, width="stretch")
+    st.subheader("Order lines")
+    order_lines([line for items in repo.lines.values() for line in items])
+    st.subheader("Suppliers")
+    st.dataframe([{"ID": v.vendor_id, "Legal name": v.legal_name, "Aliases": v.aliases,
+                   "GSTIN": v.synthetic_tax_id, "Status": v.status} for v in repo.vendors.values()],
+                 hide_index=True, width="stretch")
+
+
+def history(repo, ledger):
+    st.subheader("Invoice history")
+    st.caption("Approved and paid invoices, including approvals recorded in this session.")
+    query = st.text_input("Search by invoice, PO or supplier", placeholder="Enter a number or supplier name").strip().casefold()
+    rows = []
+    for source, items in (("This session", reversed(ledger)), ("Procurement", repo.history)):
+        for item in items:
+            vendor = repo.vendors[item.vendor_id].legal_name
+            if query and query not in f"{item.invoice_number} {item.po_id} {vendor}".casefold():
+                continue
+            rows.append({"Invoice": item.invoice_number, "PO": item.po_id, "Supplier": vendor,
+                         "Invoice date": item.invoice_date, "Gross incl. GST": rupees(item.gross_amount),
+                         "Status": item.status, "Source": source})
+    if rows:
+        st.dataframe(rows, hide_index=True, width="stretch")
+    else:
+        st.info("No matching invoices.")
+    if ledger:
+        st.caption("Reset clears only this session’s approvals and confirmations. The CSV files stay unchanged.")
+        if st.button("Reset session approvals"):
+            ledger.clear()
+            st.session_state["verified_uploads"].clear()
+            st.rerun()
+
+
+def balance_view(decision):
+    amounts = decision["reconciliation"]
+    if amounts:
+        st.markdown("**PO balance including GST**")
+        st.caption("The projected balance assumes this invoice is approved.")
+        columns = (("Order limit", "order_gross"), ("Consumed", "prior_gross"),
+                   ("Available", "available_gross"), ("Billed", "invoice_gross"),
+                   ("Projected", "projected_remaining_gross"))
+        st.table([{title: rupees(amounts[key]) for title, key in columns}])
+        if "included_tax" in amounts:
+            st.caption(f"Taxable value {rupees(amounts['taxable_amount'])}  ·  "
+                       f"GST already included {rupees(amounts['included_tax'])}")
+        if "variance_gross" in amounts:
+            st.caption(f"Expected for billed quantities {rupees(amounts['expected_gross'])}  ·  "
+                       f"Difference {rupees(amounts['variance_gross'])}  ·  "
+                       f"Allowed {rupees(amounts['tolerance_gross'])}")
+
+
+def document_view(entry):
+    doc = entry.doc
+    st.caption(f"{doc.kind} · {len(doc.pages)} page(s) · {len(entry.pdf)/1024:.0f} KB")
+    page = st.selectbox("Page", range(1, len(doc.pages)+1), key="page_"+doc.digest) if len(doc.pages) > 1 else 1
+    try:
+        st.image(preview(entry.pdf, page - 1), width="stretch")
+    except (ValueError, RuntimeError):
+        st.warning("Unable to render this page.")
+    with st.expander("Embedded text and fingerprint"):
+        st.code(doc.pages[page-1] or "No text layer on this page.", language=None)
+        st.caption("SHA-256")
+        st.code(doc.digest, language=None)
+    st.download_button("Download PDF", entry.pdf, Path(entry.name).name, "application/pdf")
+
+
+def _report_mismatch(entry, key):
+    entry.reading_mismatch = st.session_state[key]
+    st.session_state.pop("editing", None)
+
+
+def invoice_tabs(entry, repo, upload_id):
+    invoice, doc = entry.invoice, entry.doc
+    pdf, fields, reference, evidence = st.tabs(["PDF", "Fields", "Purchase order", "Evidence"])
+    with pdf:
+        document_view(entry)
+        if entry.decision["reasons"] or entry.original:
+            original_lines(entry)
+    with fields:
+        if not entry.recorded and not entry.error and entry.status in {"APPROVED", "MANUAL_REVIEW"}:
+            key = f"misread_{upload_id}_{len(entry.corrections)}"
+            st.toggle("The extracted details differ from the PDF", value=entry.reading_mismatch,
+                      key=key, on_change=_report_mismatch, args=(entry, key),
+                      help="Use only for a reading error. This puts the invoice on hold and enables corrections.")
+        if entry.corrections:
+            st.caption("These values include reviewer corrections. See Correction history for changes.")
+        values = invoice.model_dump(mode="json")
+        st.table([{"Field": k.replace("_", " ").title(), "Value": str(v) if v is not None else "—"}
+                  for k, v in values.items() if k not in ("warnings", "line_items", "evidence")])
+        st.caption("Line items · NET excludes GST and GROSS includes GST.")
+        st.dataframe(values["line_items"], hide_index=True)
+    with evidence:
+        if entry.corrections:
+            st.caption("Evidence refers to the original extraction. See Correction history for reviewer changes.")
+        rows = []
+        for item in invoice.evidence:
+            source_text = doc.pages[item.page-1] if item.page <= len(doc.pages) else ""
+            snippet = " ".join(item.snippet.split())
+            found = bool(snippet and snippet in " ".join(source_text.split()))
+            rows.append({"Field": item.field_path, "Page": item.page, "Snippet": snippet,
+                         "Text match": "Found" if found else "Unverified"})
+        st.caption("Check each snippet against the PDF. Scanned pages may have no searchable text.")
+        st.dataframe(rows, hide_index=True)
+    with reference:
+        balance_view(entry.decision)
+        order = repo.orders.get(entry.decision["po_id"] or (invoice.po_reference or "").strip())
+        if order:
+            st.text(f"{order.po_id} · {order.status} · {rupees(order.gross_amount)} including GST")
+            st.text(repo.vendors[order.vendor_id].legal_name)
+            order_lines(repo.lines[order.po_id])
+            st.caption("See Invoice history for prior approvals and payments.")
+        else:
+            st.info("No matching PO reference.")
+

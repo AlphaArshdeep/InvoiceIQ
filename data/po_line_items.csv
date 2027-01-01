@@ -1,0 +1,10 @@
+po_id,line_id,description,ordered_qty,unit_price,net_amount,tax_rate,bundle_id
+P101,1,Office chair,10,5000,50000,18,
+P102,1,Desk lamp,20,5000,100000,18,
+P103,1,Monitor,3,10000,30000,18,
+P104,1,Desk lamp,20,5000,100000,18,
+P105,1,Transport north,1,25000,25000,18,
+P106,1,Transport south,1,26000,26000,18,
+P107,1,Server rack,2,60000,120000,18,
+P108,1,Router,1,30000,30000,18,
+P108,2,Installation,1,20000,20000,18,

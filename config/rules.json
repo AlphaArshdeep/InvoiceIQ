@@ -1,0 +1,10 @@
+{
+  "version": "2.1",
+  "candidate_threshold": 90,
+  "candidate_min_lead": 10,
+  "arithmetic_tolerance_inr": "1.00",
+  "price_variance_percent": "2",
+  "price_variance_cap_inr": "500.00",
+  "allow_partial": true,
+  "allow_budget_overrun": false
+}

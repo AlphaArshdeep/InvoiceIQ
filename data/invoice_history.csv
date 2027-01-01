@@ -1,0 +1,4 @@
+record_id,vendor_id,invoice_number,invoice_date,po_id,currency,net_amount,gross_amount,status,file_sha256
+R1,V1,KT-10,2026-11-12,P102,INR,60000,70800,APPROVED,
+R2,V1,KT-11,2026-11-13,P104,INR,60000,70800,PAID,
+R3,V3,INV-001,2026-12-10,P107,INR,60000,70800,PAID,c8a4edecab98d3bb18bc9cac5fb4feb3d96b75179f4c332aafa32eabdb6756a9
