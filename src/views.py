@@ -98,7 +98,7 @@ def procurement(repo, ledger):
 
 
 def history(repo, ledger):
-    page_intro("Invoice history", "Approved and paid invoices, including approvals recorded in this session.")
+    page_intro("Invoice history", "Approved and paid invoices, plus duplicate rejections from this session.")
     with st.container(key="history"):
         _history_records(repo, ledger)
 
@@ -117,7 +117,24 @@ def _history_records(repo, ledger):
     if rows:
         status_table(rows)
     else:
-        st.info("No matching invoices.")
+        st.info("No matching approved or paid invoices.")
+    rejected = st.session_state.get("duplicate_rejections", [])
+    if rejected:
+        st.subheader("Rejected duplicates", anchor=False)
+        st.caption("Session only. These uploads do not consume purchase order balances.")
+        matches = []
+        for review in reversed(rejected):
+            old = review["match"]
+            values = [review["invoice_number"], review["supplier"], review["po"], old["invoice_number"], old["po_id"]]
+            if query and query not in " ".join(v or "" for v in values).casefold():
+                continue
+            matches.append({"Invoice": review["invoice_number"], "Supplier": review["supplier"],
+                            "Original invoice": old["invoice_number"], "Original PO": old["po_id"],
+                            "Reason": review["note"], "Rejected at (UTC)": review["time"], "File": review["file"]})
+        if matches:
+            table(matches)
+        else:
+            st.caption("No matching rejections.")
     if ledger:
         st.caption("Reset clears only this session’s approvals and confirmations. The CSV files stay unchanged.")
         if st.button("Reset session approvals"):

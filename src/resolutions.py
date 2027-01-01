@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 
 DUPLICATE = "Confirm duplicate"
+REJECT = "Reject duplicate"
 SEPARATE = "Document a separate transaction"
 BUNDLE = "Verify all listed components"
 REQUESTS = {
@@ -35,6 +36,28 @@ def options(entry):
 
 def current_reviews(entry):
     return [r for r in entry.resolutions if r["revision"] == len(entry.corrections)]
+
+
+def duplicate_matches(entry):
+    """Only confirmed matches are eligible for a terminal rejection."""
+    if (entry.recorded or entry.error or entry.status != "DUPLICATE"
+            or any(r["action"] == REJECT for r in entry.resolutions)):
+        return []
+    return [e["evidence"] for e in entry.decision["events"]
+            if e["code"] == "DUPLICATE" and e["status"] == "FAIL"]
+
+
+def reject_duplicate(entry, match, note):
+    if match not in duplicate_matches(entry):
+        raise ValueError("Select a confirmed duplicate before rejecting this upload.")
+    if not note.strip():
+        raise ValueError("Enter a reason for rejecting the duplicate.")
+    review = dict(action=REJECT, note=note.strip(), time=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                  revision=len(entry.corrections), po=entry.decision["po_id"], match=match.copy(),
+                  vendor_id=entry.decision["vendor_id"], invoice_number=entry.invoice.invoice_number,
+                  supplier=entry.invoice.vendor_name, file=entry.name)
+    entry.resolutions.append(review)
+    return review
 
 
 def resolve(entry, action, note, match=None):

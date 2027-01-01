@@ -4,13 +4,20 @@ from src.audit import Decision
 from src.matching import check_duplicates, identifier, match_order, match_vendor
 from src.reconciliation import reconcile
 from src.repository import History
-from src.resolutions import BUNDLE, apply_duplicate_reviews, current_reviews
+from src.resolutions import BUNDLE, REJECT, apply_duplicate_reviews, current_reviews
 from src.validation import document_checks
 
 
 def evaluate(entry, repo, records, verified=False, pending_row=None):
     audit = Decision(repo.rules.version)
     inv = entry.invoice
+    # A rejected upload stays closed even if the matching batch row is removed.
+    rejection = next((r for r in entry.resolutions if r["action"] == REJECT), None)
+    if rejection:
+        audit.vendor_id = rejection["vendor_id"]
+        audit.po_id = rejection["po"]
+        audit.log("Review", "DUPLICATE_REJECTED", rejection["note"], "FAIL", **rejection["match"])
+        return audit, None
     if entry.error or not inv or not entry.doc:
         audit.log("Extraction", "EXTRACTION_REQUIRED", entry.error or "Complete extraction first.", "FAIL")
         audit.log("Order", "NO_INPUT", "No reliable document for matching.", "SKIPPED")

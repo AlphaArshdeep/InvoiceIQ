@@ -24,6 +24,7 @@ TITLES = {
     "PO_DATE": "Check the invoice and order dates",
     "CURRENCY": "Check the invoice currency",
     "DUPLICATE": "Duplicate invoice",
+    "DUPLICATE_REJECTED": "Duplicate invoice",
     "SUSPECTED_DUPLICATE": "Possible duplicate",
     "PENDING_MATCH": "Possible duplicate in this batch",
     "PO_BALANCE_EXCEEDED": "Over budget",
@@ -150,7 +151,7 @@ def review_result(entry, repo):
     failures = [e for e in decision["events"] if e["status"] == "FAIL"]
     for code in reasons:
         events = [e for e in failures if e["code"] == code]
-        if code in ("DUPLICATE", "SUSPECTED_DUPLICATE"):
+        if code in ("DUPLICATE", "SUSPECTED_DUPLICATE", "DUPLICATE_REJECTED"):
             for event in events:
                 history_comparison(entry, repo, event["evidence"])
         elif code in ("PO_BALANCE_EXCEEDED", "QUANTITY_LIMIT"):
@@ -171,6 +172,7 @@ def review_result(entry, repo):
                 st.text(event["detail"])
     if "ITEM_MISMATCH" in reasons or "TAX_RATE" in reasons:
         order_items(entry, repo)
-    st.markdown("**Next step**")
+    if "DUPLICATE_REJECTED" not in reasons:
+        st.markdown("**Next step**")
     st.write(decision["action"])
 

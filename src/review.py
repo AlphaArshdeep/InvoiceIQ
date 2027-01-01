@@ -5,7 +5,8 @@ import streamlit as st
 from pydantic import ValidationError
 
 from src.corrections import assign_order, correct
-from src.resolutions import BUNDLE, DUPLICATE, SEPARATE, options, resolve
+from src.resolutions import (BUNDLE, DUPLICATE, SEPARATE, duplicate_matches, options,
+                             reject_duplicate, resolve)
 from src.views import rupees
 
 IDENTITY = {
@@ -126,7 +127,41 @@ def _resolve(entry, key, matches):
     state.pop(key + "error", None)
 
 
+def _reject(entry, key, matches):
+    state = st.session_state
+    index = state.get(key + "index") if len(matches) > 1 else 0
+    match = matches[index] if index is not None else None
+    try:
+        review = reject_duplicate(entry, match, state[key + "reason"])
+    except ValueError as exc:
+        state[key + "error"] = str(exc)
+        return
+    # Rejections are review history only. Never add them to the approvals ledger.
+    state.setdefault("duplicate_rejections", []).append(review)
+    state.pop(key + "error", None)
+
+
+def rejection_panel(entry, prefix, matches):
+    key = prefix + "reject_"
+    with st.form(key + "form", enter_to_submit=False):
+        st.markdown("**Reject this duplicate invoice**")
+        st.caption("Only this upload will be closed. The earlier invoice and PO balance will stay unchanged.")
+        if len(matches) > 1:
+            st.selectbox("Matching invoice", range(len(matches)), index=None, key=key + "index",
+                         format_func=lambda i: f"{matches[i]['invoice_number']} · {matches[i]['po_id']} · "
+                                               f"{matches[i]['invoice_date']} · {matches[i]['record_status']}")
+        st.text_area("Reason for rejection", key=key + "reason",
+                     placeholder="Explain how you verified that this is the same transaction.")
+        if key + "error" in st.session_state:
+            st.error(st.session_state[key + "error"])
+        st.form_submit_button("Reject duplicate", type="primary", icon=":material/block:", width="stretch",
+                              on_click=_reject, args=(entry, key, matches))
+
+
 def resolution_panel(entry, prefix):
+    confirmed = duplicate_matches(entry)
+    if confirmed:
+        rejection_panel(entry, prefix, confirmed)
     if entry.resolutions:
         st.markdown("**Review actions**")
         for index, review in reversed(list(enumerate(entry.resolutions))):
@@ -162,7 +197,7 @@ def resolution_panel(entry, prefix):
             st.selectbox("Earlier invoice", list(matches), key=key + "match", index=0 if len(matches) == 1 else None,
                          format_func=lambda k: f"{matches[k]['invoice_number']} · {matches[k]['po_id']} · {matches[k]['invoice_date']}")
             if action == DUPLICATE:
-                st.warning("Confirming a duplicate locks this upload and excludes it from approvals.")
+                st.warning("Confirming locks this upload. You can then reject it with a reason.")
             else:
                 st.caption("Identify the separate delivery or service and cite the supporting record. All other checks still apply.")
         elif action == BUNDLE:
@@ -203,7 +238,7 @@ def _report_mismatch(entry, prefix):
 
 def reading_error_panel(entry, repo, upload_id):
     if entry.recorded or entry.status in {"DUPLICATE", "REJECTED"}:
-        st.caption("Corrections are locked for recorded approvals, confirmed duplicates and blocked suppliers.")
+        st.caption("Corrections are locked for recorded approvals, confirmed duplicates and rejected invoices.")
         return False
     if entry.error or entry.status not in {"APPROVED", "MANUAL_REVIEW"}:
         return False

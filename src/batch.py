@@ -54,6 +54,7 @@ class Entry:
                     kind=self.doc.kind if self.doc else None, method=self.method,
                     status=self.status, error=self.error, decision=self.decision, recorded=self.recorded,
                     original_extraction=self.original, corrections=self.corrections, po_assignment=self.po_assignment,
+                    resolutions=self.resolutions,
                     invoice=self.invoice.model_dump(mode="json") if self.invoice else None)
 
 

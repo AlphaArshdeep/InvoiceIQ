@@ -25,6 +25,8 @@ class Decision:
 
     @property
     def status(self):
+        if "DUPLICATE_REJECTED" in self.reasons:
+            return "REJECTED"
         if "DUPLICATE" in self.reasons:
             return "DUPLICATE"
         if "BLOCKED_VENDOR" in self.reasons:
@@ -55,8 +57,10 @@ class Decision:
         action = {
             "APPROVED": "Eligible for downstream payment review. No payment was made.",
             "MANUAL_REVIEW": review_action,
-            "DUPLICATE": "Do not repost. Check the original invoice record.",
-            "REJECTED": "Hold payment and contact procurement about the blocked supplier.",
+            "DUPLICATE": "Compare the two records. If they cover the same transaction, reject this upload below.",
+            "REJECTED": ("This upload is closed. The original record and order balance are unchanged."
+                         if "DUPLICATE_REJECTED" in self.reasons else
+                         "Hold payment and contact procurement about the blocked supplier."),
         }
         return dict(**asdict(self), status=self.status, reasons=self.reasons, action=action[self.status])
 
