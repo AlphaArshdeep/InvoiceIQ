@@ -8,7 +8,7 @@ from src.decision import decide_batch
 from src.extraction import extract_gemini
 from src.flags import flag_summary, review_result
 from src.repository import load_repository
-from src.review import correction_panel
+from src.review import correction_panel, reading_error_panel
 from src.views import (dashboard, decision_summary, document_view, history,
                        invoice_tabs, procurement)
 
@@ -148,7 +148,7 @@ def verification_panel(entry, verified, posted):
     with st.container(border=True):
         st.markdown("**Check the extracted details**")
         st.write("Compare **Fields** with the PDF. Confirm only if they match. "
-                 "If a value was misread, report it under **Fields**.")
+                 "If a value was misread, turn on **A field was read incorrectly** above.")
         st.button("Confirm invoice details", type="primary", width="stretch",
                   icon=":material/fact_check:", key="confirm_" + digest,
                   on_click=verified.add, args=(digest,))
@@ -162,7 +162,7 @@ def inspect_entry(entry, repo, verified, upload_id):
     with left:
         st.subheader("Invoice source", anchor=False)
         if entry.invoice:
-            invoice_tabs(entry, repo, upload_id)
+            invoice_tabs(entry, repo)
         else:
             document_view(entry)
     with right:
@@ -176,10 +176,12 @@ def inspect_entry(entry, repo, verified, upload_id):
         st.caption(f"Source · {entry.method}")
         total = f"{inv.currency or ''} {inv.gross_total:,.2f}" if inv.gross_total is not None else "Missing"
         st.metric("Gross total including GST", total, border=True)
+        if reading_error_panel(entry, repo, upload_id):
+            return
         if entry.requires_verification and not entry.reading_mismatch and entry.status not in {"DUPLICATE", "REJECTED"}:
             verification_panel(entry, verified, entry.recorded)
         review_result(entry, repo)
-        correction_panel(entry, repo, upload_id)
+        correction_panel(entry, upload_id)
 
 
 def workspace(repo, ledger):
@@ -199,7 +201,6 @@ def workspace(repo, ledger):
         verified.clear()
         st.session_state.pop("active_invoices", None)
         st.session_state.pop("vision_request", None)
-        st.session_state.pop("editing", None)
         st.subheader("How to review a batch", anchor=False)
         for col, title, body in zip(st.columns(3),
                 ("01   Read the PDF", "02   Check the order", "03   Record approvals"),

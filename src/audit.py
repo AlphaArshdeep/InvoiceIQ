@@ -35,7 +35,7 @@ class Decision:
 
     def export(self):
         if "READING_MISMATCH" in self.reasons:
-            review_action = "Select Fix flagged details and enter the values shown on the PDF."
+            review_action = "Enter the values shown on the PDF and save your corrections."
         elif "SUSPECTED_DUPLICATE" in self.reasons:
             review_action = "Check the earlier record with accounts payable. Keep this invoice on hold until you confirm it covers a separate transaction."
         elif "BUNDLE_MAPPING_UNCERTAIN" in self.reasons:
@@ -51,7 +51,7 @@ class Decision:
         elif "EXTRACTION_REQUIRED" in self.reasons:
             review_action = "Invoice details are unavailable. Check the file and extraction status."
         else:
-            review_action = "Compare the fields with the PDF. Report a reading error under Fields or refer genuine differences to procurement."
+            review_action = "Compare the fields with the PDF. Report a reading error below the invoice total or refer genuine differences to procurement."
         action = {
             "APPROVED": "Eligible for downstream payment review. No payment was made.",
             "MANUAL_REVIEW": review_action,

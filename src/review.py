@@ -65,7 +65,6 @@ def _save(entry, prefix):
     if entry.requires_verification:
         state["verified_uploads"].add(entry.doc.digest)
     state.pop(prefix + "error", None)
-    state.pop("editing", None)
 
 
 def _select_order(entry, prefix):
@@ -76,7 +75,6 @@ def _select_order(entry, prefix):
         state[prefix + "selection_error"] = str(exc)
         return
     state.pop(prefix + "selection_error", None)
-    state.pop("editing", None)
 
 
 def candidate_panel(entry, prefix):
@@ -181,7 +179,7 @@ def resolution_panel(entry, prefix):
                                   on_click=_resolve, args=(entry, key, matches))
 
 
-def correction_panel(entry, repo, upload_id):
+def correction_panel(entry, upload_id):
     prefix = f"review_{upload_id}_{len(entry.corrections)}_"
     candidate_panel(entry, prefix)
     resolution_panel(entry, prefix)
@@ -196,19 +194,36 @@ def correction_panel(entry, repo, upload_id):
                         st.text(f"{label} updated")
                     else:
                         st.text(f"{label} · {values['before']} → {values['after']}")
-    if not entry.reading_mismatch or entry.recorded or entry.error or entry.status != "MANUAL_REVIEW":
-        return
 
-    if st.session_state.get("editing") != prefix:
-        st.button("Fix flagged details",
-                  key=prefix + "open", icon=":material/edit:", width="stretch",
-                  on_click=st.session_state.update, args=({"editing": prefix},))
-        return
 
+def _report_mismatch(entry, prefix):
+    entry.reading_mismatch = st.session_state[prefix + "misread"]
+    st.session_state.pop(prefix + "error", None)
+
+
+def reading_error_panel(entry, repo, upload_id):
+    if entry.recorded or entry.status in {"DUPLICATE", "REJECTED"}:
+        st.caption("Corrections are locked for recorded approvals, confirmed duplicates and blocked suppliers.")
+        return False
+    if entry.error or entry.status not in {"APPROVED", "MANUAL_REVIEW"}:
+        return False
+    prefix = f"review_{upload_id}_{len(entry.corrections)}_"
+    with st.container(border=True):
+        st.toggle("A field was read incorrectly", value=entry.reading_mismatch,
+                  key=prefix + "misread", on_change=_report_mismatch, args=(entry, prefix))
+        if not entry.reading_mismatch:
+            st.caption("Turn on to correct a value that differs from the PDF.")
+            return False
+        st.caption("Invoice on hold. Turn off to discard edits and clear the reading error.")
+    _correction_form(entry, repo, prefix)
+    return True
+
+
+def _correction_form(entry, repo, prefix):
     inv = entry.invoice
     values = inv.model_dump(mode="json")
     with st.form(prefix + "form", enter_to_submit=False):
-        st.subheader("Correct invoice details")
+        st.subheader("Fix flagged details", anchor=False)
         st.caption("Use the PDF as your source. Use YYYY-MM-DD for dates and plain numbers without commas. "
                    "Leave unknown values blank. Genuine billing discrepancies must stay on hold.")
         if inv.warnings:
@@ -240,5 +255,4 @@ def correction_panel(entry, repo, upload_id):
             st.error(st.session_state[prefix + "error"])
         st.form_submit_button("Save and confirm corrections", type="primary", width="stretch",
                               on_click=_save, args=(entry, prefix))
-        st.form_submit_button("Cancel", on_click=st.session_state.pop, args=("editing", None))
 

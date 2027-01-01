@@ -162,12 +162,7 @@ def document_view(entry):
     st.download_button("Download PDF", entry.pdf, Path(entry.name).name, "application/pdf")
 
 
-def _report_mismatch(entry, key):
-    entry.reading_mismatch = st.session_state[key]
-    st.session_state.pop("editing", None)
-
-
-def invoice_tabs(entry, repo, upload_id):
+def invoice_tabs(entry, repo):
     invoice, doc = entry.invoice, entry.doc
     pdf, fields, reference, evidence = st.tabs(["PDF", "Fields", "Purchase order", "Evidence"])
     with pdf:
@@ -175,11 +170,6 @@ def invoice_tabs(entry, repo, upload_id):
         if entry.decision["reasons"] or entry.original:
             original_lines(entry)
     with fields:
-        if not entry.recorded and not entry.error and entry.status in {"APPROVED", "MANUAL_REVIEW"}:
-            key = f"misread_{upload_id}_{len(entry.corrections)}"
-            st.toggle("The extracted details differ from the PDF", value=entry.reading_mismatch,
-                      key=key, on_change=_report_mismatch, args=(entry, key),
-                      help="Use only for a reading error. This puts the invoice on hold and enables corrections.")
         if entry.corrections:
             st.caption("These values include reviewer corrections. See Correction history for changes.")
         values = invoice.model_dump(mode="json")
